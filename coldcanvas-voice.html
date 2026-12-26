@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ColdCanvas Voice</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<style>
+:root{--bg:#e9f0f6;--card:#fff;--ink:#102a43;--line:#b9cbdc;--ice:#0b6bcb;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1b2a;--card:#162a40;--ink:#e6f1fb;--line:#2f4a66;--ice:#63c0ff;color-scheme:dark}}
+body{margin:0 auto;max-width:560px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{margin:0;font-size:2rem;letter-spacing:-.03em}
+label{display:block;margin:14px 0 4px;font-weight:600}
+textarea,select,input,button{box-sizing:border-box;width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px}
+textarea{min-height:170px}
+button{margin-top:14px;font-weight:700;cursor:pointer}
+.go{background:var(--ice);border-color:var(--ice);color:var(--card)}
+audio{width:100%;margin-top:16px}
+a{color:var(--ice)}
+#out a{display:block;margin-top:10px;font-weight:700;text-align:center}
+</style></head><body>
+<h1>ColdCanvas Voice</h1>
+<p>Roman Urdu ya English likhein, awaaz chunein, MP3 save karein.</p>
+
+<label for="key">Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">yahan se free lein</a>)</label>
+<input id="key" type="password" autocomplete="off">
+
+<label for="text">Aap ka text</label>
+<textarea id="text" placeholder="Assalam o alaikum! Aaj hum ek nayi video dekhenge."></textarea>
+
+<label for="lang">Zubaan</label>
+<select id="lang">
+<option value="Speak in natural Pakistani Urdu. The text is Urdu written in Roman letters.">Roman Urdu</option>
+<option value="Speak in clear natural English.">English</option>
+</select>
+
+<label for="voice">Awaaz (30 voices)</label>
+<select id="voice"></select>
+
+<label for="mood">Andaaz</label>
+<select id="mood">
+<option value="">Normal</option>
+<option value="Cheerful and friendly.">Khush mizaj</option>
+<option value="Calm and slow.">Pur sukoon</option>
+<option value="Energetic advertisement voice.">Josheela (ad)</option>
+<option value="Deep documentary narrator.">Documentary</option>
+<option value="Warm storyteller.">Kahani</option>
+</select>
+
+<button class="go" id="go">Awaaz banayein</button>
+<p id="msg" role="status"></p>
+<div id="out"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+'Kore Puck Charon Zephyr Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba Despina Erinome Algenib Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat'
+.split(' ').forEach(v=>$('voice').add(new Option(v,v)));
+try{$('key').value=localStorage.getItem('gkey')||''}catch(e){}
+
+function toMp3(b64){
+  const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+  const view=new DataView(bytes.buffer);
+  let start=0,end=bytes.length,rate=24000;
+  if(String.fromCharCode(...bytes.slice(0,4))==='RIFF'){
+    for(let p=12;p+8<=bytes.length;){
+      const id=String.fromCharCode(...bytes.slice(p,p+4)),n=view.getUint32(p+4,true);
+      if(id==='fmt ')rate=view.getUint32(p+12,true);
+      if(id==='data'){start=p+8;end=Math.min(start+n,bytes.length);break}
+      p+=8+n+(n%2);
+    }
+  }
+  const pcm=new Int16Array(bytes.buffer.slice(start,end-((end-start)%2)));
+  const enc=new lamejs.Mp3Encoder(1,rate,128),parts=[];
+  for(let i=0;i<pcm.length;i+=1152)parts.push(enc.encodeBuffer(pcm.subarray(i,i+1152)));
+  parts.push(enc.flush());
+  return new Blob(parts,{type:'audio/mpeg'});
+}
+
+$('go').onclick=async()=>{
+  const key=$('key').value.trim(),text=$('text').value.trim();
+  if(!key||!text){$('msg').textContent='API key aur text dono likhein.';return}
+  try{localStorage.setItem('gkey',key)}catch(e){}
+  $('go').disabled=true;$('msg').textContent='Awaaz ban rahi hai…';$('out').textContent='';
+  try{
+    const style=($('lang').value+' '+$('mood').value).trim();
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({
+        contents:[{role:'user',parts:[{text,speechMetadata:{style}}]}],
+        generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{voice:$('voice').value}}}
+      })
+    });
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error?.message||r.status);
+    const audio=d.candidates?.[0]?.content?.parts?.find(p=>p.inlineData);
+    if(!audio)throw new Error('Audio nahi aayi, text badal kar dobara koshish karein.');
+    const blob=toMp3(audio.inlineData.data),url=URL.createObjectURL(blob);
+    const name='coldcanvas-'+$('voice').value+'-'+Date.now()+'.mp3';
+    const player=new Audio(url);player.controls=true;
+    const link=document.createElement('a');link.href=url;link.download=name;link.textContent='MP3 save karein';
+    $('out').append(player,link);
+    const file=new File([blob],name,{type:'audio/mpeg'});
+    if(navigator.canShare?.({files:[file]})){
+      const b=document.createElement('button');b.textContent='Share karein';
+      b.onclick=()=>navigator.share({files:[file]}).catch(()=>{});
+      $('out').append(b);
+    }
+    $('msg').textContent='Tayyar hai.';
+  }catch(e){$('msg').textContent='Masla aaya: '+e.message}
+  $('go').disabled=false;
+};
+</script></body></html>
