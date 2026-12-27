@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ColdCanvas Voice</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#070d09;--card:#0f1a13;--ink:#e8f5ec;--line:#24382b;--em:#18d65a}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:600px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{margin:0;color:var(--em);letter-spacing:-.02em}
+label{display:block;margin:16px 0 4px;font-weight:600}
+textarea,select,input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+input[type=radio]{width:auto;accent-color:var(--em)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chips button{width:auto;border-radius:20px;padding:4px 12px;font-size:14px;cursor:pointer}
+.row{display:flex;gap:6px}.row button{width:auto;white-space:nowrap}
+button:hover,:focus-visible{border-color:var(--em);outline:none}
+.go{margin-top:16px;background:var(--em);color:var(--bg);font-weight:700;border:0}
+details{margin-top:16px;border:1px solid var(--line);border-radius:10px;padding:10px}
+summary{cursor:pointer;font-weight:600}
+small{display:block;opacity:.75}
+audio{width:100%;margin-top:14px}a{color:var(--em)}
+</style></head><body>
+<h1>ColdCanvas Voice</h1>
+<small>🔒 API key sirf aap ke browser mein save hoti hai, code ya GitHub par kabhi nahi. Text aur voice sample audio banane ke liye Google (ya aap ke endpoint) ko jate hain.</small>
+
+<label for="key">Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">yahan se lein</a>)</label>
+<input id="key" type="password" autocomplete="off">
+
+<label>Awaaz ka source</label>
+<input type="radio" name="src" id="std" checked> Gemini voice &nbsp;
+<input type="radio" name="src" id="mine"> My Voice
+<select id="voice" aria-label="Gemini voice"></select>
+
+<details><summary>Use My Voice (sample upload)</summary>
+<small>Sirf apni awaaz (18+). Dono clips ek hi mic aur shaant jagah mein banayein.</small>
+<label>1. Sample (10–30 second)</label>
+<input type="file" accept="audio/*" id="fSample">
+<button id="rSample">🎙 Sample record karein</button>
+<label>2. Consent: yehi jumla parhein</label>
+<small>"I am the owner of this voice and I consent to Google using this voice to create a synthetic voice model."</small>
+<input type="file" accept="audio/*" id="fConsent">
+<button id="rConsent">🎙 Consent record karein</button>
+<button id="clone">Meri voice banayein</button>
+<p id="vmsg" role="status"></p>
+<details><summary>Custom endpoint (optional)</summary>
+<small>ElevenLabs jaisi service ke liye apna backend URL dein. Ye POST {text, style, sample} (JSON, sample = base64 WAV) bhejta hai aur jawab mein audio file chahta hai. ElevenLabs ka direct URL is format par nahi chalega. Khali chhorein to Google use hoga.</small>
+<input id="url" type="url" placeholder="https://your-server.com/tts">
+<input id="ckey" type="password" placeholder="Endpoint API key">
+</details></details>
+
+<label for="style">Custom style</label>
+<div class="chips" id="presets"></div>
+<textarea id="style" rows="3" placeholder="Warm, deep male narrator speaking with calm authority..."></textarea>
+
+<label for="text">Script (Roman Urdu ya English)</label>
+<div class="chips" id="tags"></div>
+<div class="row"><input id="own" placeholder="apna tag, e.g. proud"><button id="add">Tag lagayein</button></div>
+<small>Mood tag agle mood tag tak chalta hai. &lt;pause&gt; aur &lt;gasp&gt; usi jagah lagte hain.</small>
+<textarea id="text" rows="7" placeholder="<calm> Assalam o alaikum. <pause> <excited> Aaj kuch naya dekhte hain!"></textarea>
+
+<button class="go" id="go">Awaaz banayein</button>
+<p id="msg" role="status"></p><div id="out"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const API='https://generativelanguage.googleapis.com/v1beta/';
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+const set=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+'Kore Puck Charon Zephyr Fenrir Leda Orus Aoede Callirrhoe Autonoe Enceladus Iapetus Umbriel Algieba Despina Erinome Algenib Rasalgethi Laomedeia Achernar Alnilam Schedar Gacrux Pulcherrima Achird Zubenelgenubi Vindemiatrix Sadachbia Sadaltager Sulafat'
+.split(' ').forEach(v=>$('voice').add(new Option(v,v)));
+$('voice').value=get('voice')||'Kore';
+['key','style','url'].forEach(k=>{$(k).value=get(k);$(k).oninput=()=>set(k,$(k).value)});
+$('voice').onchange=()=>set('voice',$('voice').value);
+
+function chip(box,label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;$(box).append(b)}
+Object.entries({
+'Calm Authority':'Warm, deep, resonant narrator speaking with calm authority and quiet sincerity. Slow, measured pace.',
+'Narration':'Clear documentary narrator, steady pace, engaging and informative.',
+'Whisper':'Soft, intimate whisper, slow and close to the microphone.',
+'Friendly':'Friendly, cheerful and conversational, like talking to a good friend.',
+'Promo':'High-energy promo announcer, punchy, confident and fast.'
+}).forEach(([n,s])=>chip('presets',n,()=>{$('style').value=s;set('style',s)}));
+function insert(tag){const t=$('text');t.setRangeText('<'+tag+'> ',t.selectionStart,t.selectionEnd,'end');t.focus()}
+['angry','calm','excited','whisper','gasp','pause','sad','normal'].forEach(x=>chip('tags','<'+x+'>',()=>insert(x)));
+$('add').onclick=()=>{const v=$('own').value.replace(/[<>]/g,'').trim();if(v){insert(v);$('own').value=''}};
+
+// Gemini takes moods as per-part style; only short sounds stay inline
+const SOUNDS={pause:'<short pause>','short pause':'<short pause>','long pause':'<long pause>',gasp:'<gasp>',laugh:'<laugh>',sigh:'<sigh>',chuckle:'<chuckle>',cough:'<cough>'};
+function buildParts(script){
+  const base=['Text may be Roman Urdu (speak it as Pakistani Urdu) or English.',$('style').value.trim()].join(' ');
+  const parts=[];let mood='',buf='';
+  const flush=()=>{if(buf.replace(/<[^>]*>/g,'').trim())parts.push({text:buf.trim(),speechMetadata:{style:(base+(mood?' Mood: '+mood+'.':'')).trim()}});buf=''};
+  script.split(/(<[^<>]+>)/).forEach(s=>{
+    const m=s.match(/^<([^<>]+)>$/);
+    if(!m){buf+=s;return}
+    const tag=m[1].trim().toLowerCase();
+    if(SOUNDS[tag])buf+=SOUNDS[tag];
+    else{flush();mood=tag==='normal'?'':tag}
+  });
+  flush();return parts;
+}
+
+// Recording and uploads become 24kHz mono WAV
+const clips={};
+const b64=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)};
+async function toWav(blob){
+  const ac=new AudioContext(),src=await ac.decodeAudioData(await blob.arrayBuffer());ac.close();
+  const off=new OfflineAudioContext(1,Math.ceil(Math.min(src.duration,30)*24000),24000);
+  const n=off.createBufferSource();n.buffer=src;n.connect(off.destination);n.start();
+  const d=(await off.startRendering()).getChannelData(0);
+  const v=new DataView(new ArrayBuffer(44+d.length*2));
+  const str=(p,s)=>[...s].forEach((c,i)=>v.setUint8(p+i,c.charCodeAt(0)));
+  str(0,'RIFF');v.setUint32(4,36+d.length*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);
+  v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,24000,true);v.setUint32(28,48000,true);
+  v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,d.length*2,true);
+  d.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
+  return b64(v.buffer);
+}
+for(const k of ['Sample','Consent']){
+  const save=async blob=>{try{clips[k]=await toWav(blob);$('vmsg').textContent=k+' tayyar ✔'}catch(e){$('vmsg').textContent='Ye audio nahi khuli, doosri file try karein.'}};
+  $('f'+k).onchange=e=>e.target.files[0]&&save(e.target.files[0]);
+  let rec;const btn=$('r'+k),label=btn.textContent;
+  btn.onclick=async()=>{
+    if(rec?.state==='recording'){rec.stop();return}
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:true}),chunks=[];
+      rec=new MediaRecorder(stream);rec.ondataavailable=e=>chunks.push(e.data);
+      rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());btn.textContent=label;save(new Blob(chunks,{type:rec.mimeType}))};
+      rec.start();btn.textContent='⏹ Rokein';
+    }catch(e){$('vmsg').textContent='Mic ki permission nahi mili.'}
+  };
+}
+
+async function post(path,body){
+  const r=await fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':$('key').value.trim()},body:JSON.stringify(body)});
+  const d=await r.json();if(!r.ok)throw new Error(d.error?.message||r.status);return d;
+}
+$('clone').onclick=async()=>{
+  if($('url').value){$('vmsg').textContent='Custom endpoint sample ko har request ke sath lega.';return}
+  if(!$('key').value||!clips.Sample||!clips.Consent){$('vmsg').textContent='API key, sample aur consent teeno chahiye.';return}
+  $('clone').disabled=true;$('vmsg').textContent='Voice ban rahi hai…';
+  try{
+    const wav=data=>({mimeType:'audio/wav',data});
+    const d=await post('voices',{store:false,voice:{model:'gemini-3.8-flash-tts',type:'replicated',replicated:{sourceAudio:wav(clips.Sample),consentAudio:wav(clips.Consent)}}});
+    const id=d.key||d.id||d.voice?.key||d.voice?.id;
+    if(!id)throw new Error('Voice key nahi mili.');
+    set('myVoice',id);$('mine').checked=true;$('vmsg').textContent='Aap ki voice tayyar hai (7 din tak).';
+  }catch(e){$('vmsg').textContent='Voice clone nahi hui: '+e.message+' Aap Gemini voice use kar sakte hain.'}
+  $('clone').disabled=false;
+};
+
+function toMp3(data){
+  const u=Uint8Array.from(atob(data),c=>c.charCodeAt(0)),v=new DataView(u.buffer);
+  const tag=p=>String.fromCharCode(...u.slice(p,p+4));
+  let start=0,end=u.length,rate=24000;
+  if(tag(0)==='RIFF')for(let p=12;p+8<=u.length;){
+    const n=v.getUint32(p+4,true);
+    if(tag(p)==='fmt ')rate=v.getUint32(p+12,true);
+    if(tag(p)==='data'){start=p+8;end=Math.min(start+n,u.length);break}
+    p+=8+n+n%2;
+  }
+  const pcm=new Int16Array(u.buffer.slice(start,end-(end-start)%2)),enc=new lamejs.Mp3Encoder(1,rate,128),out=[];
+  for(let i=0;i<pcm.length;i+=1152)out.push(enc.encodeBuffer(pcm.subarray(i,i+1152)));
+  out.push(enc.flush());return new Blob(out,{type:'audio/mpeg'});
+}
+
+$('go').onclick=async()=>{
+  const mine=$('mine').checked,url=mine&&$('url').value.trim(),parts=buildParts($('text').value);
+  const fail=t=>$('msg').textContent=t;
+  if(!parts.length)return fail('Pehle script likhein.');
+  if(!url&&!$('key').value.trim())return fail('API key dalein.');
+  if(url&&!clips.Sample)return fail('Pehle voice sample dein.');
+  if(mine&&!url&&!get('myVoice'))return fail('Pehle "Meri voice banayein", ya Gemini voice chunein.');
+  $('go').disabled=true;fail('Awaaz ban rahi hai…');$('out').textContent='';
+  try{
+    let blob;
+    if(url){
+      const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('ckey').value},body:JSON.stringify({text:$('text').value,style:$('style').value,sample:clips.Sample})});
+      if(!r.ok)throw new Error('Endpoint error '+r.status);
+      blob=await r.blob();
+    }else{
+      const d=await post('models/gemini-3.8-flash-tts:generateContent',{contents:[{role:'user',parts}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{voice:mine?get('myVoice'):$('voice').value}}}});
+      const a=d.candidates?.[0]?.content?.parts?.find(p=>p.inlineData);
+      if(!a)throw new Error('Audio nahi aayi, dobara koshish karein.');
+      blob=toMp3(a.inlineData.data);
+    }
+    const src=URL.createObjectURL(blob),player=new Audio(src),link=document.createElement('a');
+    player.controls=true;link.href=src;link.textContent='MP3 save karein';
+    link.download='coldcanvas-'+Date.now()+(blob.type.includes('wav')?'.wav':'.mp3');
+    $('out').append(player,link);fail('Tayyar hai.');
+  }catch(e){fail('Masla aaya: '+e.message)}
+  $('go').disabled=false;
+};
+</script></body></html>
